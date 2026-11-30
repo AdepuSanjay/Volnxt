@@ -29,6 +29,7 @@ const ProviderDashboard = () => {
   const { user, extraData, logout } = useContext(AuthContext);
   const [requests, setRequests] = useState([]);
   const [activeSession, setActiveSession] = useState(null);
+  const [completingPayment, setCompletingPayment] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadedUrl, setUploadedUrl] = useState('');
   
@@ -130,6 +131,23 @@ const ProviderDashboard = () => {
     } catch (error) {
       console.error(error);
       alert('Failed to start session');
+    }
+  };
+
+  const handleMarkPaymentCompleted = async (sessionId) => {
+    setCompletingPayment(true);
+    try {
+      const token = localStorage.getItem('token');
+      await axios.post(`${API_BASE_URL}/api/payments/${sessionId}/complete`, {}, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setActiveSession(null);
+      await Promise.all([fetchRequests(), fetchStats()]);
+    } catch (error) {
+      console.error(error);
+      alert(error.response?.data?.message || 'Failed to mark payment as completed');
+    } finally {
+      setCompletingPayment(false);
     }
   };
 
@@ -264,6 +282,60 @@ const ProviderDashboard = () => {
             </div>
           </div>
         </div>
+
+        {/* Section: Active / Payment-Pending Charging Session */}
+        {activeSession && (
+          <div className={`rounded-3xl border p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+            activeSession.status === 'PAYMENT_PENDING'
+              ? 'bg-amber-50 border-amber-200'
+              : 'bg-emerald-50 border-emerald-200'
+          }`}>
+            <div className="space-y-1 text-left">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+                  activeSession.status === 'PAYMENT_PENDING'
+                    ? 'bg-amber-200 text-amber-900'
+                    : 'bg-emerald-200 text-emerald-900'
+                }`}>
+                  {activeSession.status === 'PAYMENT_PENDING' ? 'Awaiting Payment' : 'Charging In Progress'}
+                </span>
+                <span className="text-xs font-bold text-slate-600">
+                  Rider: {activeSession.riderId?.name || 'EV Rider'}
+                </span>
+              </div>
+              <h3 className="text-lg font-black text-slate-900">
+                {activeSession.status === 'PAYMENT_PENDING'
+                  ? `Collect ₹${activeSession.finalAmount || 0} (Net Payout: ₹${activeSession.providerAmount || 0})`
+                  : `Session Active (${activeSession.startBatteryPercentage || 0}% → ${activeSession.currentBatteryPercentage || activeSession.startBatteryPercentage || 0}%)`}
+              </h3>
+              <p className="text-xs text-slate-600 font-medium">
+                {activeSession.status === 'PAYMENT_PENDING'
+                  ? 'Once the rider completes payment (online or cash/UPI), click Payment Completed to settle this session.'
+                  : 'Open the live session screen to update battery progress or stop charging.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 flex-shrink-0">
+              <a
+                href={`/session/${activeSession._id}`}
+                className="bg-white border border-slate-300 hover:bg-slate-100 text-slate-900 px-4 py-2.5 rounded-xl text-xs font-bold transition"
+              >
+                View Session
+              </a>
+              {activeSession.status === 'PAYMENT_PENDING' && (
+                <button
+                  type="button"
+                  disabled={completingPayment}
+                  onClick={() => handleMarkPaymentCompleted(activeSession._id)}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-md disabled:opacity-50"
+                >
+                  <CheckCircle className="h-4 w-4" />
+                  <span>{completingPayment ? 'Completing...' : 'Payment Completed'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Section: Incoming & Active Charging Requests */}
         <div className="space-y-4">

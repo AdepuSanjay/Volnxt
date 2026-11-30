@@ -189,4 +189,59 @@ const verifyPayment = async (req, res) => {
   }
 };
 
-module.exports = { createOrder, verifyPayment };
+const markPaymentCompletedByProvider = async (req, res) => {
+  try {
+    const { sessionId } = req.params;
+    const session = await ChargingSession.findById(sessionId);
+    if (!session) return res.status(404).json({ message: 'Session not found' });
+
+    if (String(session.providerId) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the assigned provider can confirm payment for this session' });
+    }
+
+    if (session.status === 'COMPLETED') {
+      const existingPayment = await Payment.findOne({ sessionId: session._id });
+      const populatedSession = await ChargingSession.findById(session._id).populate('providerId riderId');
+      return res.json({ session: populatedSession, payment: existingPayment });
+    }
+
+    if (session.status !== 'PAYMENT_PENDING') {
+      return res.status(409).json({ message: 'Session must be awaiting payment before marking payment completed' });
+    }
+
+    session.status = 'COMPLETED';
+    session.endTime = session.endTime || new Date();
+    await session.save();
+
+    const request = await ChargingRequest.findById(session.requestId);
+    if (request) {
+      request.status = 'COMPLETED';
+      await request.save();
+    }
+
+    let payment = await Payment.findOne({ sessionId: session._id });
+    if (!payment) {
+      payment = new Payment({
+        sessionId: session._id,
+        riderId: session.riderId,
+        providerId: session.providerId,
+        grossAmount: session.finalAmount,
+        platformFee: session.platformFee,
+        providerAmount: session.providerAmount,
+        currency: 'INR',
+        amountPaise: Math.round((session.finalAmount || 0) * 100)
+      });
+    }
+
+    payment.status = 'PAID';
+    payment.razorpayPaymentId = payment.razorpayPaymentId || `pay_provider_${crypto.randomBytes(6).toString('hex')}`;
+    await payment.save();
+
+    const populatedSession = await ChargingSession.findById(session._id).populate('providerId riderId');
+    res.json({ session: populatedSession, payment });
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message || 'Unable to mark payment as completed' });
+  }
+};
+
+module.exports = { createOrder, verifyPayment, markPaymentCompletedByProvider };
