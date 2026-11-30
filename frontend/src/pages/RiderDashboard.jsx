@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect, useContext, useRef } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
@@ -37,6 +37,16 @@ const RiderDashboard = () => {
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [requestingId, setRequestingId] = useState(null);
   const [maxRadius, setMaxRadius] = useState(50); // in km
+  const [chargeMode, setChargeMode] = useState('PERCENTAGE'); // 'PERCENTAGE' | 'KWH'
+  const [targetBattery, setTargetBattery] = useState(80);
+  const [requestedKwh, setRequestedKwh] = useState(10);
+  const providersSectionRef = useRef(null);
+
+  const scrollToProviders = () => {
+    setTimeout(() => {
+      providersSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+  };
 
   useEffect(() => {
     // Initial fetch of providers around default location
@@ -74,6 +84,7 @@ const RiderDashboard = () => {
 
   const handleFindNearby = (customLat = null, customLng = null, radius = maxRadius) => {
     setLocationStatus('ASKING');
+    scrollToProviders();
     
     if (customLat !== null && customLng !== null) {
       setLocation({ lat: customLat, lng: customLng });
@@ -91,6 +102,7 @@ const RiderDashboard = () => {
           setLocationAddress(`GPS Coordinates (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
           setLocationStatus('GRANTED');
           await fetchProviders(lat, lng, radius);
+          scrollToProviders();
         },
         (error) => {
           console.error("Error getting location", error);
@@ -99,6 +111,7 @@ const RiderDashboard = () => {
           setLocation({ lat: 12.9716, lng: 77.5946 });
           setLocationAddress('Bengaluru Center (Fallback)');
           fetchProviders(12.9716, 77.5946, radius);
+          scrollToProviders();
         },
         { enableHighAccuracy: true, timeout: 8000 }
       );
@@ -116,8 +129,15 @@ const RiderDashboard = () => {
   };
 
   const handleProviderSelect = (provider) => {
+    const defaultTarget = Math.min(100, Math.max(battery + 10, 80));
+    const capacity = Number(extraData?.batteryCapacity) || 30;
+    const defaultKwh = Number((((defaultTarget - battery) / 100) * capacity).toFixed(1));
+    setChargeMode('PERCENTAGE');
+    setTargetBattery(defaultTarget);
+    setRequestedKwh(Math.max(1, defaultKwh));
     setSelectedProvider(provider);
     setConfirmingRequest(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const fetchProviders = async (lat = '', lng = '', radius = maxRadius) => {
@@ -146,26 +166,42 @@ const RiderDashboard = () => {
   };
 
   const calculateEstimate = () => {
-    if (!selectedProvider) return { cost: 0, total: 0, fee: 5, added: 0 };
-    
-    let cost = 0;
-    const target = 80;
-    const added = Math.max(0, target - battery);
+    if (!selectedProvider) return { cost: 0, total: 0, fee: 5, added: 0, kwhAdded: 0, target: 80, estimatedTime: 30 };
 
-    if (selectedProvider.pricingModel === 'PER_PERCENTAGE') {
-      cost = added * selectedProvider.price;
-    } else if (selectedProvider.pricingModel === 'PER_KWH') {
-      const kwhAdded = (added / 100) * (extraData?.batteryCapacity || 30);
-      cost = kwhAdded * selectedProvider.price;
-    } else {
-      cost = selectedProvider.price;
+    const capacity = Number(extraData?.batteryCapacity) || 30;
+    let target = Math.min(100, Math.max(battery + 1, Number(targetBattery) || 80));
+    let added = Math.max(0, target - battery);
+    let kwhAdded = Number(((added / 100) * capacity).toFixed(2));
+
+    if (chargeMode === 'KWH') {
+      kwhAdded = Math.max(0.5, Number(requestedKwh) || 0);
+      added = Math.min(100 - battery, Math.max(1, Math.round((kwhAdded / capacity) * 100)));
+      target = Math.min(100, battery + added);
     }
 
+    let rawCost = 0;
+    if (selectedProvider.pricingModel === 'PER_PERCENTAGE') {
+      rawCost = added * selectedProvider.price;
+    } else if (selectedProvider.pricingModel === 'PER_KWH') {
+      rawCost = kwhAdded * selectedProvider.price;
+    } else {
+      rawCost = selectedProvider.price;
+    }
+
+    const minCharge = Number(selectedProvider.minimumCharge) || 0;
+    const cost = Math.round(Math.max(rawCost, minCharge));
+    const fee = 5;
+    const powerKw = parseFloat(selectedProvider.chargingPower) || 30;
+    const estimatedTime = Math.max(5, Math.round((kwhAdded / powerKw) * 60));
+
     return {
-      cost: Math.round(cost),
-      fee: 5,
-      total: Math.round(cost + 5),
-      added
+      cost,
+      fee,
+      total: Math.round(cost + fee),
+      added,
+      kwhAdded,
+      target,
+      estimatedTime
     };
   };
 
@@ -180,9 +216,9 @@ const RiderDashboard = () => {
       await axios.post(`${API_BASE_URL}/api/requests`, {
         providerId: providerUserId,
         batteryStart: battery,
-        targetBattery: 80,
+        targetBattery: est.target,
         estimatedPrice: est.total,
-        estimatedTime: 35,
+        estimatedTime: est.estimatedTime,
         distance: selectedProvider.distance || 1.2,
         riderLat: location?.lat || 12.9716,
         riderLng: location?.lng || 77.5946,
@@ -377,13 +413,130 @@ const RiderDashboard = () => {
                   </div>
 
                   <div className="space-y-4 mb-8">
+                    {/* Interactive Charge Requirement Input (Percentage or kWh) */}
+                    <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                          Required Charge Amount
+                        </span>
+                        <div className="inline-flex rounded-xl bg-gray-200 p-1">
+                          <button
+                            type="button"
+                            onClick={() => setChargeMode('PERCENTAGE')}
+                            className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                              chargeMode === 'PERCENTAGE' ? 'bg-black text-white shadow-sm' : 'text-gray-600 hover:text-black'
+                            }`}
+                          >
+                            By Percentage (%)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setChargeMode('KWH')}
+                            className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                              chargeMode === 'KWH' ? 'bg-black text-white shadow-sm' : 'text-gray-600 hover:text-black'
+                            }`}
+                          >
+                            By Energy (kWh)
+                          </button>
+                        </div>
+                      </div>
+
+                      {chargeMode === 'PERCENTAGE' ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <label className="text-xs font-semibold text-gray-600">
+                              Target Battery % (Current: {battery}%)
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={Math.min(100, battery + 1)}
+                                max={100}
+                                value={targetBattery}
+                                onChange={(e) => setTargetBattery(Math.min(100, Math.max(battery + 1, Number(e.target.value) || battery + 1)))}
+                                className="w-20 px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-right text-sm font-black text-black focus:outline-none focus:ring-2 focus:ring-black"
+                              />
+                              <span className="text-sm font-bold text-gray-700">%</span>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min={Math.min(100, battery + 1)}
+                            max={100}
+                            value={targetBattery}
+                            onChange={(e) => setTargetBattery(Number(e.target.value))}
+                            className="w-full accent-black cursor-pointer"
+                          />
+                          <div className="flex flex-wrap gap-1.5">
+                            {[50, 75, 80, 100]
+                              .filter((pct) => pct > battery)
+                              .map((pct) => (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  onClick={() => setTargetBattery(pct)}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                                    targetBattery === pct
+                                      ? 'bg-black text-white'
+                                      : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-100'
+                                  }`}
+                                >
+                                  {pct}%
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <label className="text-xs font-semibold text-gray-600">
+                              Required Energy (kWh)
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={0.5}
+                                step={0.5}
+                                value={requestedKwh}
+                                onChange={(e) => setRequestedKwh(Math.max(0.5, Number(e.target.value) || 0.5))}
+                                className="w-24 px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-right text-sm font-black text-black focus:outline-none focus:ring-2 focus:ring-black"
+                              />
+                              <span className="text-sm font-bold text-gray-700">kWh</span>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[5, 10, 15, 20, 30].map((kwh) => (
+                              <button
+                                key={kwh}
+                                type="button"
+                                onClick={() => setRequestedKwh(kwh)}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                                  Number(requestedKwh) === kwh
+                                    ? 'bg-black text-white'
+                                    : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-100'
+                                }`}
+                              >
+                                {kwh} kWh
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-base">
                       <span className="text-gray-600 font-medium">Charger Specs</span>
                       <span className="min-w-0 break-words text-right font-bold text-black">{selectedProvider.connectorType} • {selectedProvider.chargingPower}</span>
                     </div>
                     <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-base">
                       <span className="text-gray-600 font-medium">Charge amount</span>
-                      <span className="min-w-0 break-words text-right font-bold text-black">{calculateEstimate().added}% battery gain</span>
+                      <span className="min-w-0 break-words text-right font-bold text-black">
+                        +{calculateEstimate().added}% ({calculateEstimate().kwhAdded} kWh)
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-base">
+                      <span className="text-gray-600 font-medium">Estimated time</span>
+                      <span className="min-w-0 break-words text-right font-bold text-black">~{calculateEstimate().estimatedTime} mins</span>
                     </div>
                     <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-base">
                       <span className="text-gray-600 font-medium">Rate</span>
@@ -418,7 +571,7 @@ const RiderDashboard = () => {
 
             {/* Nearby Closest Location Providers List */}
             {!confirmingRequest && locationStatus !== 'IDLE' && (
-              <div className="mt-6">
+              <div ref={providersSectionRef} className="mt-6 scroll-mt-20">
                 
                 {/* Ola / Rapido Style Live Location Entry & Range Selector Card */}
                 <div className="bg-white p-5 sm:p-6 rounded-3xl border border-gray-200 shadow-sm mb-8 space-y-4">
