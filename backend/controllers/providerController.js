@@ -34,7 +34,7 @@ const getNearbyProviders = async (req, res) => {
 
     const latitude = parseFloat(lat);
     const longitude = parseFloat(lng);
-    const maxRadius = radius ? parseFloat(radius) : 50; // default 50 km
+    const maxRadius = radius ? parseFloat(radius) : 10; // default 10 km
 
     const mapped = providers.map(p => {
       const hasCoords = p.latitude != null && p.longitude != null && !isNaN(p.latitude) && !isNaN(p.longitude);
@@ -47,12 +47,9 @@ const getNearbyProviders = async (req, res) => {
       };
     });
 
-    // Sort by distance ascending (closest first)
+    // Sort by distance ascending (closest first) and only include providers within radius
     mapped.sort((a, b) => a.distance - b.distance);
-
-    // Filter within radius; if none within radius, return all closest providers
-    const withinRadius = mapped.filter(p => p.distance <= maxRadius);
-    const result = withinRadius.length > 0 ? withinRadius : mapped;
+    const result = mapped.filter(p => p.distance <= maxRadius);
 
     res.json(result);
   } catch (error) {

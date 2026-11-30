@@ -113,19 +113,30 @@ const endSession = async (req, res) => {
     session.status = 'PAYMENT_PENDING';
     session.endTime = Date.now();
 
-    // Calculate final amount
-    let finalAmount = session.estimatedAmount;
+    // Calculate final amount (10% platform fee + 18% tax on that 10% = 11.8% total)
+    let baseAmount = Math.round(session.estimatedAmount || 0);
+    let platformFee = 0;
+    let providerAmount = 0;
+    let finalAmount = baseAmount;
+
     if (session.pricingModel === 'PER_PERCENTAGE') {
       const added = Math.max(0, finalBattery - session.startBatteryPercentage);
-      finalAmount = Math.max(session.priceRate, added * session.priceRate);
+      baseAmount = Math.round(Math.max(session.priceRate, added * session.priceRate));
+      platformFee = Math.round(baseAmount * 0.10 * 1.18);
+      providerAmount = baseAmount;
+      finalAmount = providerAmount + platformFee;
     } else if (session.pricingModel === 'PER_KWH') {
-      finalAmount = Math.max(session.priceRate, session.energyDeliveredKwh * session.priceRate);
+      baseAmount = Math.round(Math.max(session.priceRate, session.energyDeliveredKwh * session.priceRate));
+      platformFee = Math.round(baseAmount * 0.10 * 1.18);
+      providerAmount = baseAmount;
+      finalAmount = providerAmount + platformFee;
+    } else {
+      finalAmount = Math.round(session.estimatedAmount || 0);
+      providerAmount = Math.round(finalAmount / 1.118);
+      platformFee = Math.round(finalAmount - providerAmount);
     }
 
-    const platformFee = Math.round(finalAmount * 0.10); // 10% platform fee
-    const providerAmount = Math.round(finalAmount - platformFee);
-
-    session.finalAmount = Math.round(finalAmount);
+    session.finalAmount = finalAmount;
     session.platformFee = platformFee;
     session.providerAmount = providerAmount;
     await session.save();

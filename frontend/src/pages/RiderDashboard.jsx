@@ -36,7 +36,7 @@ const RiderDashboard = () => {
   const [selectedProvider, setSelectedProvider] = useState(null);
   const [confirmingRequest, setConfirmingRequest] = useState(false);
   const [requestingId, setRequestingId] = useState(null);
-  const [maxRadius, setMaxRadius] = useState(50); // in km
+  const [maxRadius, setMaxRadius] = useState(10); // default 10 km
   const [chargeMode, setChargeMode] = useState('PERCENTAGE'); // 'PERCENTAGE' | 'KWH'
   const [targetBattery, setTargetBattery] = useState(80);
   const [requestedKwh, setRequestedKwh] = useState(10);
@@ -49,8 +49,8 @@ const RiderDashboard = () => {
   };
 
   useEffect(() => {
-    // Initial fetch of providers around default location
-    fetchProviders(12.9716, 77.5946, 50);
+    // Initial fetch of providers within 10km around default location
+    fetchProviders(12.9716, 77.5946, 10);
 
     const fetchRequests = async () => {
       try {
@@ -190,7 +190,8 @@ const RiderDashboard = () => {
 
     const minCharge = Number(selectedProvider.minimumCharge) || 0;
     const cost = Math.round(Math.max(rawCost, minCharge));
-    const fee = 5;
+    // 10% platform fee + 18% GST on that 10% (11.8% total), displayed simply as Platform fee
+    const fee = Math.round(cost * 0.10 * 1.18);
     const powerKw = parseFloat(selectedProvider.chargingPower) || 30;
     const estimatedTime = Math.max(5, Math.round((kwhAdded / powerKw) * 60));
 
@@ -339,11 +340,47 @@ const RiderDashboard = () => {
                     <Battery className="h-7 w-7 text-black" />
                   </div>
                   
-                  <div className="flex items-baseline gap-4 my-2">
+                  <div className="flex items-baseline justify-between gap-4 my-2">
                     <div className="text-5xl font-black text-black tracking-tight">{battery}%</div>
                     <div className="text-sm text-gray-500 font-medium">
                       Est. Range: <span className="text-black font-bold">{Math.round(battery * 0.8)} km</span>
                     </div>
+                  </div>
+
+                  {/* Current Battery / Charging % Adjuster */}
+                  <div className="my-3 p-3.5 bg-gray-50 border border-gray-200 rounded-2xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
+                        Current Charging %
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={99}
+                          value={battery}
+                          onChange={(e) => {
+                            const next = Math.min(99, Math.max(0, Number(e.target.value) || 0));
+                            setBattery(next);
+                            setTargetBattery((prev) => Math.min(100, Math.max(next + 1, prev)));
+                          }}
+                          className="w-16 px-2.5 py-1 bg-white border border-gray-300 rounded-lg text-right text-xs font-black text-black focus:outline-none focus:ring-2 focus:ring-black"
+                        />
+                        <span className="text-xs font-bold text-gray-600">%</span>
+                      </div>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={99}
+                      value={battery}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        setBattery(next);
+                        setTargetBattery((prev) => Math.min(100, Math.max(next + 1, prev)));
+                      }}
+                      className="w-full accent-black cursor-pointer"
+                    />
                   </div>
 
                   <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-gray-600 font-semibold">
@@ -415,6 +452,27 @@ const RiderDashboard = () => {
                   <div className="space-y-4 mb-8">
                     {/* Interactive Charge Requirement Input (Percentage or kWh) */}
                     <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 sm:p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-3 pb-3 border-b border-gray-200">
+                        <label className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                          Current Charging (%)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={99}
+                            value={battery}
+                            onChange={(e) => {
+                              const next = Math.min(99, Math.max(0, Number(e.target.value) || 0));
+                              setBattery(next);
+                              setTargetBattery((prev) => Math.min(100, Math.max(next + 1, prev)));
+                            }}
+                            className="w-20 px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-right text-sm font-black text-black focus:outline-none focus:ring-2 focus:ring-black"
+                          />
+                          <span className="text-sm font-bold text-gray-700">%</span>
+                        </div>
+                      </div>
+
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold uppercase tracking-wider text-gray-700">
                           Required Charge Amount
@@ -693,7 +751,7 @@ const RiderDashboard = () => {
                       Closest Available Providers ({providers.length})
                     </h2>
                     <p className="text-xs text-gray-500 font-medium mt-0.5">
-                      Sorted by nearest distance to your location
+                      Showing providers within {maxRadius} km, sorted nearest first
                     </p>
                   </div>
                   {locationStatus === 'DENIED' && (
