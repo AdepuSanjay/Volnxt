@@ -19,6 +19,11 @@ import {
   Radio,
   ArrowRight,
   Sliders,
+  CreditCard,
+  Smartphone,
+  Building2,
+  X,
+  Lock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -42,6 +47,11 @@ const ChargingSession = () => {
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [endingSession, setEndingSession] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [sampleGatewayOrder, setSampleGatewayOrder] = useState(null);
+  const [sampleMethod, setSampleMethod] = useState('UPI');
+  const [sampleUpiId, setSampleUpiId] = useState('rider@volnxtupi');
+  const [sampleBank, setSampleBank] = useState('HDFC Bank');
+  const [processingSamplePayment, setProcessingSamplePayment] = useState(false);
   
   // Real-time telemetry state
   const [chargingSpeed, setChargingSpeed] = useState(29.4); // kW
@@ -192,6 +202,13 @@ const ChargingSession = () => {
       const headers = { Authorization: `Bearer ${token}` };
       const orderResponse = await axios.post(`${API_BASE_URL}/api/payments/order`, { sessionId: id }, { headers });
       const order = orderResponse.data;
+
+      if (order.gateway === 'SAMPLE') {
+        setSampleGatewayOrder(order);
+        setPaymentLoading(false);
+        return;
+      }
+
       const checkoutLoaded = await loadRazorpayCheckout();
       if (!checkoutLoaded) throw new Error('Razorpay Checkout could not be loaded. Check your internet connection.');
 
@@ -227,6 +244,44 @@ const ChargingSession = () => {
     } catch (error) {
       setPaymentError(error.response?.data?.message || error.message || 'Could not start payment. Please try again.');
       setPaymentLoading(false);
+    }
+  };
+
+  const handleSamplePayment = async (outcome = 'SUCCESS') => {
+    if (!sampleGatewayOrder) return;
+    if (outcome === 'SUCCESS' && sampleMethod === 'UPI' && !sampleUpiId.trim()) {
+      setPaymentError('Please enter a valid UPI ID (e.g. rider@volnxtupi).');
+      return;
+    }
+
+    setProcessingSamplePayment(true);
+    setPaymentError('');
+    try {
+      const token = localStorage.getItem('token');
+      const headers = { Authorization: `Bearer ${token}` };
+      const samplePaymentId = `pay_sample_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+      const verificationResponse = await axios.post(
+        `${API_BASE_URL}/api/payments/verify`,
+        {
+          razorpay_order_id: sampleGatewayOrder.orderId,
+          razorpay_payment_id: samplePaymentId,
+          razorpay_signature: 'SAMPLE_CHECKOUT',
+          sample_method: sampleMethod,
+          sample_status: outcome
+        },
+        { headers }
+      );
+
+      setSession(verificationResponse.data.session);
+      setSampleGatewayOrder(null);
+    } catch (error) {
+      setPaymentError(error.response?.data?.message || 'Sample payment failed. Please try again.');
+      if (outcome === 'FAILED') {
+        setSampleGatewayOrder(null);
+      }
+    } finally {
+      setProcessingSamplePayment(false);
     }
   };
 
@@ -515,7 +570,7 @@ const ChargingSession = () => {
                 </div>
                 <h2 className="text-3xl sm:text-4xl font-black text-black mb-1">Charging Session Complete</h2>
                 <p className="text-emerald-700 font-bold text-sm sm:text-base">
-                  Payment verified securely with Razorpay.
+                  Payment verified securely.
                 </p>
               </div>
 
@@ -598,6 +653,196 @@ const ChargingSession = () => {
           )}
         </AnimatePresence>
       </main>
+
+      {/* ================= SAMPLE PAYMENT GATEWAY MODAL ================= */}
+      <AnimatePresence>
+        {sampleGatewayOrder && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 12 }}
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden text-left"
+            >
+              {/* Gateway Header */}
+              <div className="bg-black text-white px-6 py-5 flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg font-black tracking-tight">VOLNXT Pay</span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full">
+                      Sample Gateway
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1">Order: {sampleGatewayOrder.orderId}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={processingSamplePayment}
+                  onClick={() => setSampleGatewayOrder(null)}
+                  className="p-2 rounded-full hover:bg-white/10 text-gray-300 hover:text-white transition"
+                  aria-label="Close payment gateway"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Amount Banner */}
+              <div className="bg-emerald-50 border-b border-emerald-100 px-6 py-4 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Amount Payable</div>
+                  <div className="text-xs text-emerald-700 font-medium">Session #{String(id).slice(-8)}</div>
+                </div>
+                <div className="text-2xl font-black text-emerald-700">
+                  ₹{((sampleGatewayOrder.amount || 0) / 100).toFixed(2)}
+                </div>
+              </div>
+
+              <div className="p-6 space-y-5">
+                {paymentError && (
+                  <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+                    {paymentError}
+                  </p>
+                )}
+
+                {/* Method Selector */}
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">Select Payment Method</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'UPI', label: 'UPI', icon: Smartphone },
+                      { id: 'CARD', label: 'Card', icon: CreditCard },
+                      { id: 'NETBANKING', label: 'Bank', icon: Building2 }
+                    ].map(({ id: methodId, label, icon: Icon }) => (
+                      <button
+                        key={methodId}
+                        type="button"
+                        onClick={() => {
+                          setSampleMethod(methodId);
+                          setPaymentError('');
+                        }}
+                        className={`flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border text-xs font-bold transition ${
+                          sampleMethod === methodId
+                            ? 'border-black bg-black text-white'
+                            : 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Method Details */}
+                {sampleMethod === 'UPI' && (
+                  <div className="space-y-2.5">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-700">
+                      UPI ID
+                    </label>
+                    <input
+                      type="text"
+                      value={sampleUpiId}
+                      onChange={(e) => setSampleUpiId(e.target.value)}
+                      placeholder="name@upi"
+                      className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-black"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {['rider@okicici', 'ev@ybl', 'volnxt@paytm'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setSampleUpiId(preset)}
+                          className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 transition"
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {sampleMethod === 'CARD' && (
+                  <div className="space-y-3 bg-gray-50 border border-gray-200 rounded-2xl p-4">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Test Card Number</div>
+                      <div className="text-sm font-bold text-black tracking-wider mt-0.5">4242 •••• •••• 4242</div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 pt-1 border-t border-gray-200">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Expiry</div>
+                        <div className="text-xs font-bold text-black mt-0.5">12/28</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">CVV</div>
+                        <div className="text-xs font-bold text-black mt-0.5">123</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {sampleMethod === 'NETBANKING' && (
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1.5">
+                      Select Bank
+                    </label>
+                    <select
+                      value={sampleBank}
+                      onChange={(e) => setSampleBank(e.target.value)}
+                      className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-medium text-black focus:outline-none focus:ring-2 focus:ring-black"
+                    >
+                      <option value="HDFC Bank">HDFC Bank</option>
+                      <option value="ICICI Bank">ICICI Bank</option>
+                      <option value="State Bank of India">State Bank of India</option>
+                      <option value="Axis Bank">Axis Bank</option>
+                    </select>
+                  </div>
+                )}
+
+                {/* Actions */}
+                <div className="space-y-2.5 pt-2">
+                  <button
+                    type="button"
+                    disabled={processingSamplePayment}
+                    onClick={() => handleSamplePayment('SUCCESS')}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 rounded-xl transition text-sm shadow-md flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <Lock className="h-4 w-4" />
+                    <span>
+                      {processingSamplePayment
+                        ? 'Processing Payment…'
+                        : `Pay ₹${((sampleGatewayOrder.amount || 0) / 100).toFixed(2)} Now`}
+                    </span>
+                  </button>
+
+                  <div className="flex items-center justify-between text-xs pt-1">
+                    <button
+                      type="button"
+                      disabled={processingSamplePayment}
+                      onClick={() => handleSamplePayment('FAILED')}
+                      className="text-red-600 hover:text-red-700 font-semibold hover:underline disabled:opacity-50"
+                    >
+                      Simulate Failed Payment
+                    </button>
+                    <button
+                      type="button"
+                      disabled={processingSamplePayment}
+                      onClick={() => setSampleGatewayOrder(null)}
+                      className="text-gray-500 hover:text-black font-semibold disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

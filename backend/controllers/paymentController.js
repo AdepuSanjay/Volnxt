@@ -4,18 +4,23 @@ const ChargingRequest = require('../models/ChargingRequest');
 const ChargingSession = require('../models/ChargingSession');
 const Payment = require('../models/Payment');
 
-const RAZORPAY_KEY_ID = 'rzp_test_your_key_id';
-const RAZORPAY_KEY_SECRET = 'your_razorpay_test_key_secret';
+const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || 'rzp_test_your_key_id';
+const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'your_razorpay_test_key_secret';
+const SAMPLE_GATEWAY_SECRET = 'volnxt_sample_gateway_secret';
+
+const isRazorpayConfigured = () => (
+  Boolean(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET)
+  && !RAZORPAY_KEY_ID.includes('your_key_id')
+  && !RAZORPAY_KEY_SECRET.includes('your_razorpay')
+);
 
 const getRazorpayClient = () => {
-  const keyId = RAZORPAY_KEY_ID;
-  const keySecret = RAZORPAY_KEY_SECRET;
-  if (!keyId || !keySecret) {
+  if (!isRazorpayConfigured()) {
     const error = new Error('Razorpay is not configured');
     error.status = 503;
     throw error;
   }
-  return new Razorpay({ key_id: keyId, key_secret: keySecret });
+  return new Razorpay({ key_id: RAZORPAY_KEY_ID, key_secret: RAZORPAY_KEY_SECRET });
 };
 
 const createOrder = async (req, res) => {
@@ -35,28 +40,34 @@ const createOrder = async (req, res) => {
     const amountPaise = Math.round(session.finalAmount * 100);
     if (amountPaise < 100) return res.status(400).json({ message: 'Payment amount must be at least ₹1' });
 
-    const razorpay = getRazorpayClient();
+    const useSampleGateway = !isRazorpayConfigured();
     let payment = await Payment.findOne({ sessionId: session._id });
     if (payment?.status === 'PAID') {
       return res.status(409).json({ message: 'This session has already been paid' });
     }
 
     if (payment?.status === 'PENDING' && payment.razorpayOrderId && payment.amountPaise === amountPaise) {
-      return res.json({
-        keyId: RAZORPAY_KEY_ID,
-        orderId: payment.razorpayOrderId,
-        amount: payment.amountPaise,
-        currency: payment.currency || 'INR',
-        sessionId: session._id
-      });
+      const isSampleOrder = payment.razorpayOrderId.startsWith('order_sample_');
+      if (isSampleOrder === useSampleGateway) {
+        return res.json({
+          gateway: isSampleOrder ? 'SAMPLE' : 'RAZORPAY',
+          keyId: isSampleOrder ? 'sample_test_key' : RAZORPAY_KEY_ID,
+          orderId: payment.razorpayOrderId,
+          amount: payment.amountPaise,
+          currency: payment.currency || 'INR',
+          sessionId: session._id
+        });
+      }
     }
 
-    const order = await razorpay.orders.create({
-      amount: amountPaise,
-      currency: 'INR',
-      receipt: `volnxt_${session._id}`,
-      notes: { sessionId: String(session._id) }
-    });
+    const orderId = useSampleGateway
+      ? `order_sample_${crypto.randomBytes(8).toString('hex')}`
+      : (await getRazorpayClient().orders.create({
+          amount: amountPaise,
+          currency: 'INR',
+          receipt: `volnxt_${session._id}`,
+          notes: { sessionId: String(session._id) }
+        })).id;
 
     if (!payment) {
       payment = new Payment({
@@ -68,15 +79,16 @@ const createOrder = async (req, res) => {
         providerAmount: session.providerAmount
       });
     }
-    payment.razorpayOrderId = order.id;
+    payment.razorpayOrderId = orderId;
     payment.amountPaise = amountPaise;
     payment.currency = 'INR';
     payment.status = 'PENDING';
     await payment.save();
 
     res.status(201).json({
-      keyId: RAZORPAY_KEY_ID,
-      orderId: order.id,
+      gateway: useSampleGateway ? 'SAMPLE' : 'RAZORPAY',
+      keyId: useSampleGateway ? 'sample_test_key' : RAZORPAY_KEY_ID,
+      orderId,
       amount: amountPaise,
       currency: 'INR',
       sessionId: session._id
@@ -88,9 +100,14 @@ const createOrder = async (req, res) => {
 
 const verifyPayment = async (req, res) => {
   try {
-    const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body;
+    const {
+      razorpay_order_id: orderId,
+      razorpay_payment_id: paymentId,
+      razorpay_signature: signature,
+      sample_status: sampleStatus
+    } = req.body;
     if (!orderId || !paymentId || !signature) {
-      return res.status(400).json({ message: 'Razorpay payment details are required' });
+      return res.status(400).json({ message: 'Payment details are required' });
     }
 
     const payment = await Payment.findOne({ razorpayOrderId: orderId });
@@ -106,11 +123,23 @@ const verifyPayment = async (req, res) => {
       return res.json({ session: completedSession, payment });
     }
 
-    const expectedSignature = crypto.createHmac('sha256', RAZORPAY_KEY_SECRET).update(`${orderId}|${paymentId}`).digest('hex');
-    const expectedBuffer = Buffer.from(expectedSignature, 'hex');
-    const signatureBuffer = Buffer.from(signature, 'hex');
-    if (expectedBuffer.length !== signatureBuffer.length || !crypto.timingSafeEqual(expectedBuffer, signatureBuffer)) {
-      return res.status(400).json({ message: 'Payment signature verification failed' });
+    const isSampleOrder = orderId.startsWith('order_sample_');
+    let verifiedSignature = signature;
+
+    if (isSampleOrder) {
+      if (sampleStatus === 'FAILED') {
+        payment.status = 'FAILED';
+        await payment.save();
+        return res.status(402).json({ message: 'Sample payment was declined. Please try again.' });
+      }
+      verifiedSignature = crypto.createHmac('sha256', SAMPLE_GATEWAY_SECRET).update(`${orderId}|${paymentId}`).digest('hex');
+    } else {
+      const expectedSignature = crypto.createHmac('sha256', RAZORPAY_KEY_SECRET).update(`${orderId}|${paymentId}`).digest('hex');
+      const expectedBuffer = Buffer.from(expectedSignature, 'hex');
+      const signatureBuffer = Buffer.from(signature, 'hex');
+      if (expectedBuffer.length !== signatureBuffer.length || !crypto.timingSafeEqual(expectedBuffer, signatureBuffer)) {
+        return res.status(400).json({ message: 'Payment signature verification failed' });
+      }
     }
 
     const session = await ChargingSession.findById(payment.sessionId);
@@ -121,19 +150,21 @@ const verifyPayment = async (req, res) => {
       return res.status(409).json({ message: 'Session is not ready to be settled' });
     }
 
-    const razorpay = getRazorpayClient();
-    let gatewayPayment = await razorpay.payments.fetch(paymentId);
-    if (gatewayPayment.order_id !== orderId
-      || Number(gatewayPayment.amount) !== payment.amountPaise
-      || gatewayPayment.currency !== (payment.currency || 'INR')) {
-      return res.status(400).json({ message: 'Payment details do not match this order' });
-    }
-    if (gatewayPayment.status === 'authorized') {
-      await razorpay.payments.capture(paymentId, gatewayPayment.amount, gatewayPayment.currency);
-      gatewayPayment = await razorpay.payments.fetch(paymentId);
-    }
-    if (gatewayPayment.status !== 'captured') {
-      return res.status(402).json({ message: 'Razorpay has not captured this payment yet' });
+    if (!isSampleOrder) {
+      const razorpay = getRazorpayClient();
+      let gatewayPayment = await razorpay.payments.fetch(paymentId);
+      if (gatewayPayment.order_id !== orderId
+        || Number(gatewayPayment.amount) !== payment.amountPaise
+        || gatewayPayment.currency !== (payment.currency || 'INR')) {
+        return res.status(400).json({ message: 'Payment details do not match this order' });
+      }
+      if (gatewayPayment.status === 'authorized') {
+        await razorpay.payments.capture(paymentId, gatewayPayment.amount, gatewayPayment.currency);
+        gatewayPayment = await razorpay.payments.fetch(paymentId);
+      }
+      if (gatewayPayment.status !== 'captured') {
+        return res.status(402).json({ message: 'Razorpay has not captured this payment yet' });
+      }
     }
 
     session.status = 'COMPLETED';
@@ -148,7 +179,7 @@ const verifyPayment = async (req, res) => {
 
     payment.status = 'PAID';
     payment.razorpayPaymentId = paymentId;
-    payment.razorpaySignature = signature;
+    payment.razorpaySignature = verifiedSignature;
     await payment.save();
 
     const populatedSession = await ChargingSession.findById(session._id).populate('providerId riderId');
