@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
 import { API_BASE_URL } from '../config/api';
@@ -28,6 +28,8 @@ const RegisterRider = () => {
   const [step, setStep] = useState(1); // 1: Personal/Identity, 2: Vehicle, 3: Charging
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [profilePhotoFile, setProfilePhotoFile] = useState(null);
+  const [profilePhotoPreview, setProfilePhotoPreview] = useState('');
 
   // Form State
   const [formData, setFormData] = useState({
@@ -37,13 +39,46 @@ const RegisterRider = () => {
     connectorType: 'Type 2', chargingStandard: 'CCS', supportedChargingType: 'AC/DC', maxChargingPower: ''
   });
 
+  useEffect(() => {
+    return () => {
+      if (profilePhotoPreview) URL.revokeObjectURL(profilePhotoPreview);
+    };
+  }, [profilePhotoPreview]);
+
   const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
+
+  const handlePhotoChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg'];
+    if (!allowedTypes.includes(file.type)) {
+      setError('Please upload a PNG or JPG image');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Profile photo must be 5MB or smaller');
+      e.target.value = '';
+      return;
+    }
+
+    setError('');
+    if (profilePhotoPreview) URL.revokeObjectURL(profilePhotoPreview);
+    setProfilePhotoFile(file);
+    setProfilePhotoPreview(URL.createObjectURL(file));
+    setFormData((prev) => ({ ...prev, profilePhoto: file.name }));
+  };
 
   const handleNext = () => {
     setError('');
     if (step === 1) {
       if (!formData.name || !formData.email || !formData.phone || !formData.password || !formData.confirmPassword || !formData.aadharNumber) {
         return setError('Please fill all required personal details');
+      }
+      if (!profilePhotoFile) {
+        return setError('Please upload your profile photo');
       }
       if (formData.password !== formData.confirmPassword) {
         return setError('Passwords do not match');
@@ -59,37 +94,49 @@ const RegisterRider = () => {
 
   const handleBack = () => setStep(prev => prev - 1);
 
+  const handleFormKeyDown = (e) => {
+    if (e.key === 'Enter' && step < 3 && e.target.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      handleNext();
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (step !== 3) return;
-    if (!formData.maxChargingPower) return setError('Please enter max charging power');
+    if (!formData.maxChargingPower || Number(formData.maxChargingPower) <= 0) {
+      return setError('Please enter a valid max charging power');
+    }
 
     setLoading(true);
     setError('');
     
     try {
-      await axios.post(`${API_BASE_URL}/api/auth/register`, {
-        name: formData.name,
-        email: formData.email,
-        phone: formData.phone,
-        password: formData.password,
-        role: 'RIDER',
-        aadharNumber: formData.aadharNumber,
-        profilePhoto: formData.profilePhoto || 'mock-url.jpg',
-        vehicle: {
-          vehicleType: formData.vehicleType,
-          brand: formData.brand,
-          vehicleModel: formData.vehicleModel,
-          variant: formData.variant,
-          registrationNumber: formData.registrationNumber,
-          batteryCapacity: Number(formData.batteryCapacity),
-          currentBatteryPercentage: Number(formData.currentBatteryPercentage),
-          connectorType: formData.connectorType,
-          chargingStandard: formData.chargingStandard,
-          supportedChargingType: formData.supportedChargingType,
-          maxChargingPower: Number(formData.maxChargingPower)
-        }
-      });
+      const payload = new FormData();
+      payload.append('name', formData.name);
+      payload.append('email', formData.email);
+      payload.append('phone', formData.phone);
+      payload.append('password', formData.password);
+      payload.append('role', 'RIDER');
+      payload.append('aadharNumber', formData.aadharNumber);
+      if (profilePhotoFile) {
+        payload.append('profilePhoto', profilePhotoFile);
+      }
+      payload.append('vehicle', JSON.stringify({
+        vehicleType: formData.vehicleType,
+        brand: formData.brand,
+        vehicleModel: formData.vehicleModel,
+        variant: formData.variant,
+        registrationNumber: formData.registrationNumber,
+        batteryCapacity: Number(formData.batteryCapacity),
+        currentBatteryPercentage: Number(formData.currentBatteryPercentage),
+        connectorType: formData.connectorType,
+        chargingStandard: formData.chargingStandard,
+        supportedChargingType: formData.supportedChargingType,
+        maxChargingPower: Number(formData.maxChargingPower)
+      }));
+
+      await axios.post(`${API_BASE_URL}/api/auth/register`, payload);
       // Redirect to login
       navigate('/login');
     } catch (err) {
@@ -155,7 +202,7 @@ const RegisterRider = () => {
               </motion.div>
             )}
 
-            <form onSubmit={handleSubmit} noValidate>
+            <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} noValidate>
               <AnimatePresence mode="wait">
                 
                 {/* STEP 1: PERSONAL & IDENTITY */}
@@ -179,14 +226,24 @@ const RegisterRider = () => {
                           Profile Photo <span className="text-red-500">*</span>
                         </label>
                         <label className="mt-1 flex justify-center px-4 py-3 border-2 border-gray-200 border-dashed rounded-xl bg-gray-50 cursor-pointer hover:bg-gray-100 transition-colors">
-                          <div className="space-y-1 text-center">
-                            <Upload className="mx-auto h-6 w-6 text-gray-400" />
+                          <div className="space-y-1.5 text-center">
+                            {profilePhotoPreview ? (
+                              <img
+                                src={profilePhotoPreview}
+                                alt="Profile preview"
+                                className="mx-auto h-14 w-14 rounded-full object-cover border border-gray-300"
+                              />
+                            ) : (
+                              <Upload className="mx-auto h-6 w-6 text-gray-400" />
+                            )}
                             <div className="flex text-xs text-gray-600 justify-center">
-                              <span className="font-semibold text-black">{formData.profilePhoto ? 'Photo Uploaded' : 'Upload photo'}</span>
+                              <span className="font-semibold text-black">
+                                {profilePhotoFile ? `${profilePhotoFile.name} (Click to change)` : 'Upload photo'}
+                              </span>
                             </div>
                             <p className="text-[10px] text-gray-500">PNG or JPG up to 5MB</p>
                           </div>
-                          <input type="file" className="hidden" accept="image/png, image/jpeg" onChange={(e) => setFormData({...formData, profilePhoto: e.target.files[0]?.name})} />
+                          <input type="file" className="hidden" accept="image/png, image/jpeg" onChange={handlePhotoChange} />
                         </label>
                       </div>
                     </div>
@@ -310,6 +367,7 @@ const RegisterRider = () => {
                 )}
                 {step < 3 ? (
                   <button 
+                    key="next-step-btn"
                     type="button" 
                     onClick={handleNext} 
                     className="flex-1 h-12 bg-black hover:bg-gray-900 text-white font-bold rounded-xl flex items-center justify-center transition text-sm shadow-md"
@@ -318,6 +376,7 @@ const RegisterRider = () => {
                   </button>
                 ) : (
                   <button 
+                    key="submit-rider-btn"
                     type="submit" 
                     disabled={loading} 
                     className="flex-1 h-12 bg-black hover:bg-gray-900 text-white font-bold rounded-xl flex items-center justify-center transition text-sm shadow-md disabled:opacity-50"

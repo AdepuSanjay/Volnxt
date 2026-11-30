@@ -12,7 +12,7 @@ const generateToken = (id) => {
 
 const registerUser = async (req, res) => {
   try {
-    const { 
+    let { 
       name, email, phone, password, role, 
       vehicle, aadharNumber, profilePhoto,
       providerProfile, providerType, businessName, ownerName,
@@ -20,6 +20,24 @@ const registerUser = async (req, res) => {
       chargingPower, pricingModel, price, minimumCharge,
       availableDays, startTime, endTime, safetyDeclaration
     } = req.body;
+
+    if (typeof vehicle === 'string') {
+      try {
+        vehicle = JSON.parse(vehicle);
+      } catch {
+        return res.status(400).json({ message: 'Invalid vehicle details format' });
+      }
+    }
+
+    if (typeof providerProfile === 'string') {
+      try {
+        providerProfile = JSON.parse(providerProfile);
+      } catch {
+        return res.status(400).json({ message: 'Invalid provider profile format' });
+      }
+    }
+
+    const resolvedProfilePhoto = req.file?.path || req.file?.secure_url || profilePhoto;
 
     if (typeof email !== 'string' || typeof password !== 'string') {
       return res.status(400).json({ message: 'Email and password are required' });
@@ -48,7 +66,7 @@ const registerUser = async (req, res) => {
         password: hashedPassword,
         role: userRole,
         aadharNumber,
-        profilePhoto
+        profilePhoto: resolvedProfilePhoto
       });
       isNewUser = true;
     }

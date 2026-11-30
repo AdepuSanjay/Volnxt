@@ -128,12 +128,19 @@ const RegisterProvider = () => {
 
   const handleBack = () => setStep(prev => prev - 1);
 
+  const handleFormKeyDown = (e) => {
+    if (e.key === 'Enter' && step < 3 && e.target.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      handleNext();
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (step !== 3) return;
 
-    if (!formData.price || !formData.chargingPower) {
-      return setError('Please enter price and max charging power');
+    if (!formData.price || Number(formData.price) <= 0 || !formData.chargingPower || Number(formData.chargingPower) <= 0) {
+      return setError('Please enter valid price and max charging power');
     }
 
     if (!formData.safetyDeclaration) {
@@ -239,7 +246,7 @@ const RegisterProvider = () => {
               </motion.div>
             )}
 
-            <form onSubmit={handleSubmit} noValidate>
+            <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} noValidate>
               <AnimatePresence mode="wait">
                 
                 {/* STEP 1: PERSONAL & BUSINESS DETAILS */}
@@ -578,6 +585,7 @@ const RegisterProvider = () => {
                 )}
                 {step < 3 ? (
                   <button 
+                    key="next-step-btn"
                     type="button" 
                     onClick={handleNext} 
                     className="flex-1 h-12 bg-black hover:bg-gray-900 text-white font-bold rounded-xl flex items-center justify-center transition text-sm shadow-md"
@@ -586,6 +594,7 @@ const RegisterProvider = () => {
                   </button>
                 ) : (
                   <button 
+                    key="submit-provider-btn"
                     type="submit" 
                     disabled={loading} 
                     className="flex-1 h-12 bg-black hover:bg-gray-900 text-white font-bold rounded-xl flex items-center justify-center transition text-sm shadow-md disabled:opacity-50"
